@@ -8,15 +8,6 @@
       "bioguide_id": "A000382"
     }
   ],
-  "armstrong": [
-    {
-      "party": "R",
-      "state": "OK",
-      "name": "Alan Armstrong",
-      "first_name": "Alan",
-      "bioguide_id": "A000383"
-    }
-  ],
   "baldwin": [
     {
       "party": "D",
@@ -348,6 +339,15 @@
       "name": "Martin Heinrich",
       "first_name": "Martin",
       "bioguide_id": "H001046"
+    }
+  ],
+  "hern": [
+    {
+      "party": "R",
+      "state": "OK",
+      "name": "Kevin Hern",
+      "first_name": "Kevin",
+      "bioguide_id": "H001082"
     }
   ],
   "hickenlooper": [
