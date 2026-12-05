@@ -275,9 +275,9 @@
     "bioguide_id": "A000371"
   },
   "CA34": {
-    "party": "D",
-    "name": "Jimmy Gomez",
-    "bioguide_id": "G000585"
+    "party": null,
+    "name": null,
+    "bioguide_id": null
   },
   "CA35": {
     "party": "D",
