@@ -149508,6 +149508,24 @@
     "days_to_file": 41
   },
   {
+    "member": "Hon. Lloyd Doggett",
+    "office": "TX37",
+    "ticker": "PG",
+    "asset_description": "Procter & Gamble Company",
+    "asset_type": "ST",
+    "type": "Purchase",
+    "transaction_date": "11/16/2026",
+    "notification_date": "12/04/2026",
+    "filed_date": "12/04/2026",
+    "amount": "$1,001 - $15,000",
+    "ptr_link": "https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/20037960.pdf",
+    "chamber": "House",
+    "state": "TX",
+    "party": "D",
+    "member_url": "https://www.congress.gov/member/lloyd-doggett/D000399",
+    "days_to_file": 18
+  },
+  {
     "member": "Hon. Byron Donalds",
     "office": "FL19",
     "ticker": "ABT",
@@ -166716,6 +166734,24 @@
     "days_to_file": 26
   },
   {
+    "member": "Hon. Mike Kelly",
+    "office": "PA16",
+    "ticker": "MCD",
+    "asset_description": "McDonald's Corporation Common Stock",
+    "asset_type": "ST",
+    "type": "Sale",
+    "transaction_date": "11/12/2026",
+    "notification_date": "12/04/2026",
+    "filed_date": "12/04/2026",
+    "amount": "$1,001 - $15,000",
+    "ptr_link": "https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/20037961.pdf",
+    "chamber": "House",
+    "state": "PA",
+    "party": "R",
+    "member_url": "https://www.congress.gov/member/mike-kelly/K000376",
+    "days_to_file": 22
+  },
+  {
     "member": "Hon. David Kustoff",
     "office": "TN08",
     "ticker": "WBD",
@@ -182194,6 +182230,24 @@
     "party": "R",
     "member_url": "https://www.congress.gov/member/w-gregory-steube/S001214",
     "days_to_file": 27
+  },
+  {
+    "member": "Hon. Greg Steube",
+    "office": "FL17",
+    "ticker": "PNFP",
+    "asset_description": "Pinnacle Financial Partners, Inc. - Common Stock",
+    "asset_type": "ST",
+    "type": "Sale",
+    "transaction_date": "10/29/2026",
+    "notification_date": "11/30/2026",
+    "filed_date": "12/04/2026",
+    "amount": "$15,001 - $50,000",
+    "ptr_link": "https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/20035057.pdf",
+    "chamber": "House",
+    "state": "FL",
+    "party": "R",
+    "member_url": "https://www.congress.gov/member/w-gregory-steube/S001214",
+    "days_to_file": 36
   },
   {
     "member": "Hon. Thomas Suozzi",
