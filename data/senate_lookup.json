@@ -98,6 +98,15 @@
       "bioguide_id": "B001319"
     }
   ],
+  "brown": [
+    {
+      "party": "D",
+      "state": "OH",
+      "name": "Sherrod Brown",
+      "first_name": "Sherrod",
+      "bioguide_id": "B000944"
+    }
+  ],
   "budd": [
     {
       "party": "R",
@@ -375,15 +384,6 @@
       "name": "John Hoeven",
       "first_name": "John",
       "bioguide_id": "H001061"
-    }
-  ],
-  "husted": [
-    {
-      "party": "R",
-      "state": "OH",
-      "name": "Jon Husted",
-      "first_name": "Jon",
-      "bioguide_id": "H001104"
     }
   ],
   "hyde-smith": [
