@@ -37,9 +37,19 @@ jobs:
         working-directory: scraper
         shell: bash
         run: |
+          set -o pipefail
+          log=$(mktemp)
           for attempt in 1 2 3; do
-            if python3 scrape_senate.py; then
+            if python3 scrape_senate.py 2>&1 | tee "$log"; then
+              if grep -Eq '^[[:space:]]*failed ' "$log"; then
+                echo "Senate reported incomplete results; retaining the prior dataset" >&2
+                exit 1
+              fi
               exit 0
+            fi
+            if grep -Eq '(401|403|429) Client Error' "$log"; then
+              echo "Senate access denied or rate limited; not retrying this run" >&2
+              exit 1
             fi
             if [ "$attempt" -eq 3 ]; then
               echo "Senate scrape failed after 3 attempts" >&2
