@@ -14,9 +14,9 @@ jobs:
   scrape:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
@@ -35,7 +35,18 @@ jobs:
 
       - name: Scrape Senate
         working-directory: scraper
-        run: python3 scrape_senate.py
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if python3 scrape_senate.py; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Senate scrape failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((60 * attempt))
+          done
 
       - name: Merge into transactions.json
         working-directory: scraper
