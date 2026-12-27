@@ -1,23 +1,21 @@
 """Scrapes Senate Periodic Transaction Reports from efdsearch.senate.gov.
 
-Despite earlier appearances, this site has no real bot protection — it just
-requires a session that (a) fetches the landing page, (b) POSTs agreement
-to the "prohibition on use" notice to get a real session cookie, and (c)
-carries a CSRF token on the actual search POST. Once that handshake is
-done, /search/report/data/ is a plain paginated JSON API, and each PTR is
-a clean HTML table (far easier to parse than the House's PDFs — no column-
-position bucketing needed).
+The public report index is refreshed for the requested years. Previously
+downloaded reports are reused by report URL and submission date; newly listed
+reports (including separately submitted amendments) are downloaded once. An
+updated submission date invalidates the cached report. Access denials or other
+incomplete refreshes fail before changing the published data or cache.
 
 Usage: python3 scrape_senate.py [years...]
-Writes ../data/senate_trades.json
+Writes ../data/senate_trades.json and ../data/senate_reports.json.
 """
 import datetime
-import io
 import json
 import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -89,10 +87,12 @@ def make_session():
     client = requests.Session()
     client.headers.update({'User-Agent': 'Mozilla/5.0 (compatible; senate-stock-watcher/1.0; personal portfolio project)'})
     resp = client.get(LANDING_PAGE_URL, timeout=30)
+    resp.raise_for_status()
     soup = BeautifulSoup(resp.text, 'lxml')
     form_csrf = soup.find(attrs={'name': 'csrfmiddlewaretoken'})['value']
-    client.post(LANDING_PAGE_URL, data={'csrfmiddlewaretoken': form_csrf, 'prohibition_agreement': '1'},
+    agreement = client.post(LANDING_PAGE_URL, data={'csrfmiddlewaretoken': form_csrf, 'prohibition_agreement': '1'},
                 headers={'Referer': LANDING_PAGE_URL}, timeout=30)
+    agreement.raise_for_status()
     return client
 
 
@@ -109,15 +109,19 @@ def list_filings(client, year):
         }
         resp = client.post(REPORTS_URL, data=payload, headers={'Referer': f'{ROOT}/search/'}, timeout=30)
         resp.raise_for_status()
-        rows = resp.json().get('data', [])
+        rows = resp.json()['data']
+        if not isinstance(rows, list):
+            raise ValueError('Unexpected Senate report index response')
         if not rows:
             break
         for row in rows:
             first_name, last_name, _office, link_html, filing_date = row
             m = re.search(r'href="([^"]+)"', link_html)
             if not m:
-                continue
+                raise ValueError('A Senate index row is missing its report link')
             href = m.group(1)
+            if not href.startswith(('/search/view/ptr/', '/search/view/paper/')):
+                raise ValueError(f'Unexpected Senate report link: {href}')
             filings.append({
                 'first_name': first_name, 'last_name': last_name,
                 'url': f'{ROOT}{href}', 'filing_date': filing_date,
@@ -133,8 +137,8 @@ def parse_ptr_page(client, url):
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, 'lxml')
     table = soup.find('table')
-    if table is None:
-        return []
+    if table is None or table.find('tbody') is None:
+        raise ValueError(f'Expected Senate transaction table at {url}')
     trades = []
     for tr in table.find('tbody').find_all('tr'):
         cells = tr.find_all('td')
@@ -162,60 +166,159 @@ def parse_ptr_page(client, url):
     return trades
 
 
-def scrape_years(years):
-    client = make_session()
-    lookup = json.loads((Path(__file__).parent.parent / 'data' / 'senate_lookup.json').read_text())
+DATA_DIR = Path(__file__).parent.parent / 'data'
+CACHE_VERSION = 1
 
-    all_trades = []
-    for year in years:
+
+def filing_year(value):
+    return datetime.datetime.strptime(value, '%m/%d/%Y').year
+
+
+def load_previous(data_dir):
+    path = data_dir / 'senate_trades.json'
+    previous = json.loads(path.read_text()) if path.exists() else []
+    if not isinstance(previous, list) or any(not isinstance(row, dict) for row in previous):
+        raise ValueError('Invalid previous Senate dataset')
+    return previous
+
+
+def valid_report_url(url):
+    parts = urlsplit(url)
+    return (parts.scheme == 'https' and parts.netloc == 'efdsearch.senate.gov'
+            and parts.path.startswith('/search/view/ptr/') and not parts.query
+            and not parts.fragment)
+
+
+def load_cache(data_dir, previous):
+    path = data_dir / 'senate_reports.json'
+    if path.exists():
+        document = json.loads(path.read_text())
+        if document.get('version') != CACHE_VERSION or not isinstance(document.get('reports'), dict):
+            raise ValueError('Invalid Senate report cache (retaining prior data)')
+        cache = document['reports']
+    else:
+        cache = {}
+    # Bootstrap from the last successfully published rows. Some reports have
+    # zero ticker rows or were entirely deduplicated; their absence is not
+    # evidence that they were fetched. Fetch those unknown links once.
+    seeded = {}
+    for row in previous:
+        url = row.get('ptr_link')
+        if not url or not valid_report_url(url):
+            raise ValueError('Previous Senate trade has an invalid report link')
+        date = row['filed_date']
+        filing_year(date)
+        entry = seeded.setdefault(url, {'filing_date': date, 'trades': []})
+        if entry['filing_date'] != date:
+            raise ValueError(f'Conflicting dates for cached report {url}')
+        entry['trades'].append(row)
+    for url, entry in seeded.items():
+        if url not in cache:
+            cache[url] = entry
+    # A corrupt cache should never silently become a clean-looking dataset.
+    for url, entry in cache.items():
+        if not valid_report_url(url) or not isinstance(entry, dict):
+            raise ValueError('Invalid cached Senate report')
+        filing_year(entry['filing_date'])
+        if not isinstance(entry.get('trades'), list) or any(
+                not isinstance(row, dict) or not row.get('ticker') or
+                not all(k in row for k in ('transaction_date', 'owner', 'type', 'amount'))
+                for row in entry['trades']):
+            raise ValueError(f'Invalid cached trades for {url}')
+    return cache
+
+
+def enrich(trades, filing, lookup):
+    info = lookup_senator(lookup, filing['first_name'], filing['last_name'])
+    member = info.get('name') or f"{filing['first_name']} {filing['last_name']}".strip()
+    for trade in trades:
+        yield dict(trade, member=member, office=info.get('state', ''),
+                   state=info.get('state', ''), party=info.get('party'),
+                   chamber='Senate', ptr_link=filing['url'],
+                   member_url=build_member_url(member, info.get('bioguide_id')),
+                   filed_date=filing['filing_date'],
+                   days_to_file=days_between(trade['transaction_date'], filing['filing_date']))
+
+
+def refresh(years, data_dir=DATA_DIR, client=None):
+    years = set(years)
+    previous = load_previous(data_dir)
+    cache = load_cache(data_dir, previous)
+    lookup = json.loads((data_dir / 'senate_lookup.json').read_text())
+    if client is None:
+        client = make_session()
+
+    # Read every index first. Do not replace a complete snapshot with an
+    # apparently incomplete list; missing known reports require investigation.
+    indexed = {}
+    for year in sorted(years):
         filings = list_filings(client, year)
-        ptr_filings = [f for f in filings if not f['is_paper']]
-        print(f'{year}: {len(filings)} filings ({len(ptr_filings)} parseable, {len(filings) - len(ptr_filings)} scanned/paper)', file=sys.stderr)
+        parseable = [f for f in filings if not f['is_paper']]
+        print(f'{year}: {len(filings)} filings ({len(parseable)} parseable, '
+              f'{len(filings) - len(parseable)} scanned/paper)', file=sys.stderr)
+        for filing in parseable:
+            url = filing['url']
+            if not valid_report_url(url) or filing_year(filing['filing_date']) != year:
+                raise ValueError(f'Invalid report in Senate index: {url}')
+            if url in indexed and indexed[url] != filing:
+                raise ValueError(f'Conflicting index rows for {url}')
+            indexed[url] = filing
+    missing = [url for url, entry in cache.items()
+               if filing_year(entry['filing_date']) in years and url not in indexed]
+    if missing:
+        raise ValueError(f'Senate index omitted {len(missing)} known reports; retaining prior data')
 
-        for i, f in enumerate(ptr_filings):
-            info = lookup_senator(lookup, f['first_name'], f['last_name'])
-            bioguide = info.get('bioguide_id')
-            try:
-                trades = parse_ptr_page(client, f['url'])
-                for t in trades:
-                    t['member'] = info.get('name') or f"{f['first_name']} {f['last_name']}".strip()
-                    t['office'] = info.get('state', '')
-                    t['state'] = info.get('state', '')
-                    t['party'] = info.get('party')
-                    t['chamber'] = 'Senate'
-                    t['ptr_link'] = f['url']
-                    t['member_url'] = build_member_url(t['member'], bioguide)
-                    t['filed_date'] = f['filing_date']
-                    t['days_to_file'] = days_between(t['transaction_date'], f['filing_date'])
-                all_trades.extend(trades)
-            except Exception as e:
-                print(f'  failed {f["url"]}: {e}', file=sys.stderr)
-            if (i + 1) % 25 == 0:
-                print(f'  {i + 1}/{len(ptr_filings)} filings processed, {len(all_trades)} trades so far', file=sys.stderr)
-            time.sleep(DELAY)
-    return all_trades
+    fetched = reused = 0
+    for url, f in indexed.items():
+        entry = cache.get(url)
+        if entry is not None and entry['filing_date'] == f['filing_date']:
+            reused += 1
+            continue
+        # Do not retry a denied report within this run. A failed refresh
+        # must leave both the previous cache and published trades untouched.
+        trades = parse_ptr_page(client, url)
+        cache[url] = {'filing_date': f['filing_date'], 'trades': trades}
+        fetched += 1
+        time.sleep(DELAY)
+
+    # Keep previously published report order for duplicate resolution, then
+    # append newly listed reports. Otherwise a newly discovered duplicate
+    # can unnecessarily replace the provenance of an existing trade.
+    ordered = list(dict.fromkeys(row['ptr_link'] for row in previous))
+    previous_links = set(ordered)
+    ordered.extend(url for url in indexed if url not in previous_links)
+    seen = set()
+    all_trades = []
+    for url in ordered:
+        if url not in indexed:
+            continue
+        for trade in enrich(cache[url]['trades'], indexed[url], lookup):
+            key = tuple(trade.get(k) for k in
+                        ('member', 'ticker', 'transaction_date', 'type', 'amount', 'owner'))
+            if key not in seen:
+                seen.add(key)
+                all_trades.append(trade)
+    print(f'Senate reports reused: {reused}; downloaded: {fetched}; '
+          f'{len(all_trades)} unique trades', file=sys.stderr)
+    return all_trades, cache
+
+
+def write_outputs(data_dir, trades, cache):
+    # Stage both outputs before replacing either. GitHub Actions commits them
+    # together only if this and every later workflow step succeeds.
+    outputs = {
+        data_dir / 'senate_trades.json': trades,
+        data_dir / 'senate_reports.json': {'version': CACHE_VERSION, 'reports': cache},
+    }
+    for path, value in outputs.items():
+        path.with_suffix('.json.tmp').write_text(json.dumps(value, indent=2))
+    for path in outputs:
+        path.with_suffix('.json.tmp').replace(path)
 
 
 if __name__ == '__main__':
-    import datetime
     current_year = datetime.date.today().year
     years = [int(a) for a in sys.argv[1:]] or [current_year - 1, current_year]
-    trades = scrape_years(years)
-
-    # Senators can file an amendment that re-states an earlier PTR; the
-    # search results list both as separate filings, so an unchanged line
-    # gets scraped twice. Collapse exact duplicates (every field matching,
-    # not just member+ticker+date) down to one row.
-    seen = set()
-    deduped = []
-    for t in trades:
-        key = tuple(t.get(k) for k in ('member', 'ticker', 'transaction_date', 'type', 'amount', 'owner'))
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(t)
-    print(f'Deduped {len(trades) - len(deduped)} exact-repeat rows (amendment filings restating unchanged lines)', file=sys.stderr)
-
-    out_path = Path(__file__).parent.parent / 'data' / 'senate_trades.json'
-    out_path.write_text(json.dumps(deduped, indent=2))
-    print(f'Wrote {len(deduped)} trades to {out_path}', file=sys.stderr)
+    trades, cache = refresh(years)
+    write_outputs(DATA_DIR, trades, cache)
+    print(f'Wrote {len(trades)} trades to {DATA_DIR / "senate_trades.json"}', file=sys.stderr)
