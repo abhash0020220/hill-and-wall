@@ -385,9 +385,9 @@
     "bioguide_id": "H001100"
   },
   "CO04": {
-    "party": "R",
-    "name": "Lauren Boebert",
-    "bioguide_id": "B000825"
+    "party": null,
+    "name": null,
+    "bioguide_id": null
   },
   "CO05": {
     "party": "R",
